@@ -15,8 +15,6 @@ export const basePlugin = () =>
         color: "rgb(var(--oui-color-base-foreground) / 0.98)",
         fontFamily: "var(--oui-font-family)",
         fontWeight: "500",
-        // Atyp BL stylistic sets; no-op for fonts without these features.
-        fontFeatureSettings: '"ss02" 1, "ss03" 1, "ss05" 1, "ss06" 1',
       },
       "h1, h2, h3, h4, h5, h6, [role='heading']": {
         fontWeight: "600",
