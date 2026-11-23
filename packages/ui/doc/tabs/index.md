@@ -14,7 +14,9 @@ Tabs component: Tabs and TabsBase for tabbed content.
 
 ## Key Entities
 
-| Entity   | File         | Role                     |
-| -------- | ------------ | ------------------------ |
-| Tabs     | tabs.tsx     | Tabs container and list  |
-| TabsBase | tabsBase.tsx | Base tabs implementation |
+| Entity        | File         | Role                                                                                            |
+| ------------- | ------------ | ----------------------------------------------------------------------------------------------- |
+| Tabs          | tabs.tsx     | Tabs container and list                                                                         |
+| TabPanel      | tabs.tsx     | Defines a tab's value, title, and content                                                       |
+| TabPanelGroup | tabs.tsx     | Preserves panel order inside a [custom component](tabs.md#dynamic-panels-in-a-custom-component) |
+| TabsBase      | tabsBase.tsx | Base tabs implementation                                                                        |

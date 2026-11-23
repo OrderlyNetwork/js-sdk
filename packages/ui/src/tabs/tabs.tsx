@@ -24,12 +24,13 @@ import {
   tabsVariants,
 } from "./tabsBase";
 
-type tabConfig = {
+type TabConfig = {
   title: ReactNode;
   icon?: ReactElement;
   testid?: string;
   value: string;
   content: ReactNode;
+  order: readonly number[];
   collapsed?: boolean;
   className?: string;
   classNames?: {
@@ -40,11 +41,64 @@ type tabConfig = {
 };
 
 interface TabsContextState {
-  registerTab: (tab: tabConfig) => void;
-  unregisterTab: (tab: tabConfig) => void;
+  registerTab: (tab: TabConfig) => void;
+  unregisterTab: (value: string) => void;
 }
 
 const TabsContext = createContext<TabsContextState>({} as TabsContextState);
+const rootOrder: readonly number[] = [];
+const TabOrderContext = createContext(rootOrder);
+
+function TabOrderProvider({
+  index,
+  children,
+}: PropsWithChildren<{ index: number }>) {
+  const parentOrder = useContext(TabOrderContext);
+  const order = useMemo(() => [...parentOrder, index], [parentOrder, index]);
+  return (
+    <TabOrderContext.Provider value={order}>
+      {children}
+    </TabOrderContext.Provider>
+  );
+}
+
+function compareTabOrder(a: TabConfig, b: TabConfig): number {
+  for (
+    let index = 0;
+    index < Math.min(a.order.length, b.order.length);
+    index++
+  ) {
+    const difference = a.order[index] - b.order[index];
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+  return a.order.length - b.order.length;
+}
+
+/** Preserve declaration order for panels rendered inside a wrapper component. */
+const TabPanelGroup = React.memo(function PanelGroup({
+  children,
+}: PropsWithChildren) {
+  return (
+    <>
+      {React.Children.map(children, (child, index) => {
+        if (!React.isValidElement<{ children?: ReactNode }>(child)) {
+          return child;
+        }
+        return (
+          <TabOrderProvider index={index}>
+            {child.type === React.Fragment ? (
+              <TabPanelGroup>{child.props.children}</TabPanelGroup>
+            ) : (
+              child
+            )}
+          </TabOrderProvider>
+        );
+      })}
+    </>
+  );
+});
 
 function useResolvedTabsDir(
   propDir: React.ComponentProps<typeof TabsPrimitive.Root>["dir"],
@@ -74,6 +128,7 @@ type TabsProps<T = string> = {
 const Tabs: FC<TabsProps> = (props) => {
   const { getComponentTheme } = useOrderlyTheme();
   const {
+    children,
     classNames,
     contentVisible = true,
     variant,
@@ -92,18 +147,20 @@ const Tabs: FC<TabsProps> = (props) => {
 
   const tabsVariant = tabsOverrides.variant;
 
-  const [tabList, setTabList] = useState<{ [key: string]: tabConfig }>({});
+  const [tabList, setTabList] = useState(() => new Map<string, TabConfig>());
+  const orderedTabs = useMemo(
+    () => Array.from(tabList.values()).sort(compareTabOrder),
+    [tabList],
+  );
 
-  const registerTab = useCallback((config: tabConfig) => {
-    setTabList((prev) => {
-      return { ...prev, [config.value]: config };
-    });
+  const registerTab = useCallback((config: TabConfig) => {
+    setTabList((prev) => new Map(prev).set(String(config.value), config));
   }, []);
 
-  const unregisterTab = useCallback((config: tabConfig) => {
+  const unregisterTab = useCallback((value: string) => {
     setTabList((prev) => {
-      const newTabList = { ...prev };
-      delete newTabList[config.value];
+      const newTabList = new Map(prev);
+      newTabList.delete(String(value));
       return newTabList;
     });
   }, []);
@@ -120,11 +177,10 @@ const Tabs: FC<TabsProps> = (props) => {
         size={rest.size}
         className={cnBase("oui-flex-1 oui-border-0", classNames?.tabsList)}
       >
-        {Object.keys(tabList).map((key) => {
-          const tab = tabList[key];
+        {orderedTabs.map((tab) => {
           return (
             <TabsTrigger
-              key={key}
+              key={tab.value}
               value={tab.value}
               icon={tab.icon}
               variant={tabsVariant}
@@ -152,7 +208,9 @@ const Tabs: FC<TabsProps> = (props) => {
 
   return (
     <TabsContext.Provider value={memoizedValue}>
-      {props.children}
+      <TabOrderContext.Provider value={rootOrder}>
+        <TabPanelGroup>{children}</TabPanelGroup>
+      </TabOrderContext.Provider>
       <TabsBase value={value} {...rest} dir={dir}>
         <Flex
           justify="between"
@@ -168,11 +226,10 @@ const Tabs: FC<TabsProps> = (props) => {
           {props.trailing}
         </Flex>
         {contentVisible &&
-          Object.keys(tabList).map((key) => {
-            const tab = tabList[key];
+          orderedTabs.map((tab) => {
             return (
               <TabsContent
-                key={key}
+                key={tab.value}
                 value={tab.value}
                 className={cnBase(classNames?.tabsContent, tab.className)}
                 style={tab.style}
@@ -206,9 +263,12 @@ const TabPanel: FC<PropsWithChildren<TabPanelProps>> = (props) => {
     props;
 
   const { registerTab, unregisterTab } = useContext(TabsContext);
+  const order = useContext(TabOrderContext);
+
+  useEffect(() => () => unregisterTab(value), [unregisterTab, value]);
 
   useEffect(() => {
-    const tabConfig = {
+    registerTab({
       title,
       value,
       icon,
@@ -217,12 +277,20 @@ const TabPanel: FC<PropsWithChildren<TabPanelProps>> = (props) => {
       classNames,
       style,
       content: children,
-    };
-    registerTab(tabConfig);
-    return () => {
-      unregisterTab(tabConfig);
-    };
-  }, [children, style, icon, testid, title, value, className, classNames]);
+      order,
+    });
+  }, [
+    registerTab,
+    children,
+    style,
+    icon,
+    testid,
+    title,
+    value,
+    className,
+    classNames,
+    order,
+  ]);
 
   return null;
 };
@@ -231,4 +299,4 @@ if (process.env.NODE_ENV !== "production") {
   TabPanel.displayName = "TabPanel";
 }
 
-export { Tabs, TabPanel };
+export { Tabs, TabPanel, TabPanelGroup };

@@ -1,5 +1,5 @@
 import React from "react";
-import { TabPanel, injectable } from "@orderly.network/ui";
+import { TabPanel, TabPanelGroup, injectable } from "@orderly.network/ui";
 
 /** Interceptor target for the desktop data-list tabs; plugins append custom tabs after the built-in ones. */
 export const DataListDesktopTabsTarget = "Trading.DataList.Desktop.Tabs";
@@ -18,13 +18,13 @@ export interface DataListDesktopTabsProps {
 // Renders a TabPanel per item. TabPanel self-registers into the parent Tabs,
 // so appended tabs show up as triggers next to the built-in ones.
 const DataListDesktopTabs: React.FC<DataListDesktopTabsProps> = ({ items }) => (
-  <>
+  <TabPanelGroup>
     {items.map((tab) => (
       <TabPanel key={tab.id} value={tab.id} title={tab.title}>
         {tab.content}
       </TabPanel>
     ))}
-  </>
+  </TabPanelGroup>
 );
 
 export const InjectableDataListDesktopTabs =
