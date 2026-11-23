@@ -186,20 +186,22 @@ continue mounting the router; an early return after URL-only replacement leaves
 no router mounted.
 
 Keep existing root and symbol-less Perps redirects, resolving the current locale
-and remembered symbol at navigation time. The Perps page must also follow URL
-changes after Back/Forward or cross-product navigation.
+and remembered symbol at navigation time. Read the active route's query when
+the redirect runs. The Perps page must also follow URL changes after Back/Forward
+or cross-product navigation.
 
 ### Reference host wiring
 
 #### Navigation callbacks
 
 Extend the existing navigation adapter, retaining its route aliases, external
-links, and basename handling. The Vite example below maps SDK paths, retains
-locale/query/hash, and forwards replacement navigation. For ordinary navigation,
-an explicit destination `?` or `#` clears that suffix; an omitted suffix retains
-the current value. Announcement-scoped navigation instead uses only the
-destination query and hash, including clearing absent suffixes, as required by
-the [announcement integration guide](https://github.com/OrderlyNetwork/js-sdk/blob/main/packages/ui-notification/docs/integration-guide.md#1-configure-navigation).
+links, and basename handling. The Vite example below maps SDK paths and
+forwards replacement navigation. An ordinary destination with an omitted query
+or hash inherits the current value. An explicit empty `?` or `#` clears that
+suffix. An announcement-scoped destination supplies the complete query and hash.
+Copy [`getInheritedSearch`](../../ui-notification/docs/integration-guide.md#query-inheritance-when-leaving-announcements)
+to `src/announcementSearch.ts` to filter inherited parameters when leaving an
+announcement route.
 
 Share the pathname rewrite between the adapter and legacy redirect. For example,
 create `src/predictionPath.ts`:
@@ -217,8 +219,13 @@ Import that helper in the existing navigation hook:
 ```tsx
 import { useCallback } from "react";
 import { useNavigate } from "react-router";
-import { generatePath, getLocalePathFromPathname } from "@orderly.network/i18n";
+import {
+  generatePath,
+  getLocalePathFromPathname,
+  removeLangPrefix,
+} from "@orderly.network/i18n";
 import { perpRoute, type RouteOption } from "@orderly.network/types";
+import { getInheritedSearch } from "../announcementSearch";
 import { getPerpSymbol } from "../perpSymbolStorage";
 import { toPredictPath } from "../predictionPath";
 
@@ -243,21 +250,25 @@ export function useNav() {
       const queryStart = pathWithSearch.indexOf("?");
       const pathname =
         queryStart < 0 ? pathWithSearch : pathWithSearch.slice(0, queryStart);
-      const search =
-        queryStart < 0
-          ? announcementNavigation
-            ? "?"
-            : window.location.search
-          : pathWithSearch.slice(queryStart);
       const path =
         pathname === "/"
           ? perpRoute(getPerpSymbol()).href
           : toPredictPath(pathname);
+      const currentPathname = window.location.pathname;
+      const destinationSearch =
+        queryStart < 0 ? "" : pathWithSearch.slice(queryStart);
+      const inheritedSearch =
+        queryStart < 0 && !announcementNavigation
+          ? getInheritedSearch(
+              removeLangPrefix(currentPathname),
+              removeLangPrefix(path),
+              window.location.search,
+            )
+          : "";
       const href = generatePath({
         path,
-        locale:
-          getLocalePathFromPathname(window.location.pathname) ?? undefined,
-        search,
+        locale: getLocalePathFromPathname(currentPathname) ?? undefined,
+        search: destinationSearch || inheritedSearch || "?",
       });
       const destination = href.endsWith("?") ? href.slice(0, -1) : href;
       navigate(`${destination}${hash}`, { replace: option.replace });

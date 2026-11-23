@@ -4,6 +4,7 @@ import {
   createBrowserRouter,
   RouterProvider,
   RouteObject,
+  useLocation,
 } from "react-router";
 import {
   getLocalePathFromPathname,
@@ -17,6 +18,12 @@ import { PathEnum } from "./constant";
 import { LegacyPredictionRedirect } from "./legacyPredictionRedirect";
 import { localizeEntryPath } from "./navigationPaths";
 import { getPerpSymbol } from "./perpSymbolStorage";
+
+// Keep the active route's query for URL-based device linking.
+const NavigateWithSearch = ({ to }: { to: string }) => {
+  const { search } = useLocation();
+  return <Navigate to={`${to}${search}`} />;
+};
 
 // Loading fallback component
 const PageLoading: React.FC = () => {
@@ -115,12 +122,7 @@ const AppRoute: React.FC = () => {
   const tradeRoutes: RouteObject[] = [
     {
       index: true,
-      element: (
-        <Navigate
-          // preserve the search parameters to ensure link device via url params works
-          to={`${getPerpSymbol()}${window.location.search}`}
-        />
-      ),
+      element: <NavigateWithSearch to={getPerpSymbol()} />,
     },
     {
       path: ":symbol",
@@ -230,7 +232,7 @@ const AppRoute: React.FC = () => {
         {
           index: true,
           // /rewards => /rewards/affiliate
-          element: <Navigate to={`affiliate${window.location.search}`} />,
+          element: <NavigateWithSearch to="affiliate" />,
         },
         {
           path: "trading",
@@ -268,9 +270,8 @@ const AppRoute: React.FC = () => {
         {
           index: true,
           element: (
-            <Navigate
-              // preserve the search parameters to ensure link device via url params works
-              to={`/${currentLocale}${PathEnum.Perp}/${getPerpSymbol()}${window.location.search}`}
+            <NavigateWithSearch
+              to={`/${currentLocale}${PathEnum.Perp}/${getPerpSymbol()}`}
             />
           ),
         },
@@ -283,7 +284,7 @@ const AppRoute: React.FC = () => {
           children: [
             {
               index: true,
-              element: <Navigate to={`perp${window.location.search}`} />,
+              element: <NavigateWithSearch to="perp" />,
             },
             ...baseRoutes,
           ],

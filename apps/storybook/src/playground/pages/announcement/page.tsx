@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { useTranslation } from "@orderly.network/i18n";
 import { ChevronLeftIcon, Text, useScreen } from "@orderly.network/ui";
 import { BaseLayout } from "../../../components/layout/baseLayout";
@@ -9,16 +9,13 @@ export default function AnnouncementPage() {
   const { isMobile } = useScreen();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { search } = useLocation();
   const { onRouteChange } = useNav();
 
   const onBack = () => {
     if (window.history.state?.idx > 0) {
       navigate(-1);
     } else {
-      const params = new URLSearchParams(search);
-      params.delete("source");
-      onRouteChange({ href: `/?${params.toString()}`, name: "trading" });
+      onRouteChange({ href: "/", name: "trading" });
     }
   };
 
