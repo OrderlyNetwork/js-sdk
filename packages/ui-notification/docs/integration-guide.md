@@ -498,16 +498,16 @@ import { AnnouncementProvider } from "@orderly.network/ui-notification";
 </AnnouncementProvider>;
 ```
 
-| Existing customization                       | Migration                                                                                                                                                                                                     |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Carousel built from `useAnnouncement().tips` | Use `cardTips` for the carousel. Keep `tips` for the bell; its ordinary announcements come from the first server page (size 5), with adapter and market filtering applied, plus maintenance reminders.        |
-| Custom bell using `tips`                     | For access beyond the first server page, wire `AnnouncementCenterUI.onViewAll` to the list or provide a paginated host view. Scaffold already wires View all.                                                 |
-| Custom unread indicator                      | Use `hasUnread`. Call `openMessageCenter()` when opening the bell. `closeTips()` dismisses cards without clearing unread.                                                                                     |
-| Initial-load popup                           | Ordinary announcements now load silently. New publication/update notifications can open eligible cards; production cards expire at their configured deadlines. Maintenance retains its own reminder behavior. |
-| `dataAdapter.announcementList`               | It applies to bell and paginated list reads, not cards, details or maintenance. Filtering the list does not hide a post's detail or card.                                                                     |
-| Adapter edits to `message`                   | Update translated titles for title-based rows. Preserve slug/source metadata and explicit custom URLs.                                                                                                        |
-| Adapter filtering or inserted rows           | Pagination totals remain server totals; filtered pages can be short or empty.                                                                                                                                 |
-| Custom `API.AnnouncementRow[]` passed to UI  | Convert to `AnnouncementSummary[]`; API categories are uppercase and UI categories are lowercase.                                                                                                             |
+| Existing customization                       | Migration                                                                                                                                                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Carousel built from `useAnnouncement().tips` | Use `cardTips` for the carousel. Keep `tips` for the bell; its ordinary announcements come from the first server page (size 5), with adapter and market filtering applied, plus maintenance reminders. |
+| Custom bell using `tips`                     | For access beyond the first server page, wire `AnnouncementCenterUI.onViewAll` to the list or provide a paginated host view. Scaffold already wires View all.                                          |
+| Custom unread indicator                      | Use `hasUnread`. Call `openMessageCenter()` when opening the bell. `closeTips()` dismisses cards without clearing unread.                                                                              |
+| Initial-load popup                           | Eligible active cards open on initial load without setting unread. Dismissed versions stay closed after reload. New publications and updates can open the carousel.                                    |
+| `dataAdapter.announcementList`               | It applies to bell and paginated list reads, not cards, details or maintenance. Filtering the list does not hide a post's detail or card.                                                              |
+| Adapter edits to `message`                   | Update translated titles for title-based rows. Preserve slug/source metadata and explicit custom URLs.                                                                                                 |
+| Adapter filtering or inserted rows           | Pagination totals remain server totals; filtered pages can be short or empty.                                                                                                                          |
+| Custom `API.AnnouncementRow[]` passed to UI  | Convert to `AnnouncementSummary[]`; API categories are uppercase and UI categories are lowercase.                                                                                                      |
 
 For a custom carousel, `openAnnouncement` below is your host's URL handler. Forward
 local announcement destinations with `scope: "announcement"` and honor external
@@ -632,8 +632,9 @@ integration checks before rollout.
       RTL arrows work, and desktop navigation is retained.
 - [ ] Official/platform posts follow the configured visibility and broker. A
       detail slug shared by both sources opens the selected source.
-- [ ] Ordinary announcements do not open cards on initial load. Eligible new
-      notifications and card deadlines behave as intended.
+- [ ] Eligible announcements open on initial load. Dismissed versions stay
+      closed after reload or a language change, and eligible new publications
+      and updates can open the carousel.
 - [ ] Custom carousels use `cardTips`; opening the bell updates unread state, and
       closing cards does not clear it. Custom adapters and converted rows render
       correctly, including short or empty filtered pages.

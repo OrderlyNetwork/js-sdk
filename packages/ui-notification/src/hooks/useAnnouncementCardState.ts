@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AnnouncementScaffoldState } from "../articles/context";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  dismissDisplayedCards,
+  type AnnouncementDismissAction,
+  type AnnouncementScaffoldState,
+} from "../articles/context";
 import type { AnnouncementSummary } from "../types";
 import {
   isSystemMaintenance as isMaintenance,
@@ -94,6 +98,14 @@ export function useAnnouncementCardState(
   controlled: AnnouncementScaffoldState | undefined,
   legacy: AnnouncementScaffoldState,
 ): AnnouncementScaffoldState {
+  return useAnnouncementCardPresentation(controlled, legacy);
+}
+
+export function useAnnouncementCardPresentation(
+  controlled: AnnouncementScaffoldState | undefined,
+  legacy: AnnouncementScaffoldState,
+  hideTips = false,
+): AnnouncementScaffoldState {
   const [now, setNow] = useState(Date.now);
   const [visibility, setVisibility] = useState<CardVisibility>({
     open: false,
@@ -128,17 +140,51 @@ export function useAnnouncementCardState(
   );
   if (sharedVisibility !== visibility) setVisibility(sharedVisibility);
 
+  const closeSource = controlled?.closeTips;
+  const openMessageCenterSource = controlled?.openMessageCenter;
+  const waitingForCards =
+    controlled?.cardStatus !== "ready" && !ordinaryCards?.length;
+  const displayingCards = sharedVisibility.open && !hideTips;
+  const lastDisplayed = useRef<{
+    source: AnnouncementScaffoldState["closeTips"];
+    cards: AnnouncementSummary[];
+  }>();
+  useEffect(() => {
+    if (!waitingForCards)
+      lastDisplayed.current =
+        closeSource && displayingCards
+          ? { source: closeSource, cards: cardTips }
+          : undefined;
+  }, [cardTips, closeSource, displayingCards, waitingForCards]);
+
   const closeShared = useCallback(
     (acknowledge = false) => {
       setVisibility((current) =>
         current.open ? { ...current, open: false } : current,
       );
-      if (acknowledge && controlled?.openMessageCenter)
-        controlled.openMessageCenter();
-      else controlled?.closeTips();
+      const action: AnnouncementDismissAction | undefined = acknowledge
+        ? (openMessageCenterSource ?? closeSource)
+        : closeSource;
+      const dismissCards = action?.[dismissDisplayedCards];
+      if (dismissCards) {
+        const previous = lastDisplayed.current;
+        let displayed = displayingCards ? cardTips : [];
+        if (!hideTips && waitingForCards && previous?.source === closeSource)
+          displayed = previous?.cards ?? displayed;
+        lastDisplayed.current = undefined;
+        dismissCards(displayed.filter((card) => !isMaintenance(card)));
+      } else action?.();
       legacy.closeTips();
     },
-    [controlled, legacy.closeTips],
+    [
+      cardTips,
+      closeSource,
+      displayingCards,
+      hideTips,
+      legacy.closeTips,
+      openMessageCenterSource,
+      waitingForCards,
+    ],
   );
   const closeTips = useCallback(() => closeShared(), [closeShared]);
   const openMessageCenter = useCallback(() => closeShared(true), [closeShared]);

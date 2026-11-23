@@ -3,7 +3,7 @@ import { useAppContext } from "@orderly.network/react-app";
 import { AnnouncementArticlesContext } from "../articles/context";
 import { toSummary } from "../articles/model";
 import { useLiveAnnouncements } from "../articles/useLiveAnnouncements";
-import { useAnnouncementCardState } from "./useAnnouncementCardState";
+import { useAnnouncementCardPresentation } from "./useAnnouncementCardState";
 import { useMaintenanceAnnouncement } from "./useMaintenanceAnnouncement";
 
 /**
@@ -39,7 +39,11 @@ export function useAnnouncement(options?: AnnouncementOptions) {
     (context
       ? { ...automatic.scaffoldState!, tips: context.articles.map(toSummary) }
       : automatic.scaffoldState!);
-  const state = useAnnouncementCardState(source, maintenance);
+  const state = useAnnouncementCardPresentation(
+    source,
+    maintenance,
+    options?.hideTips,
+  );
   const { setShowAnnouncement } = useAppContext();
   const showAnnouncement = !options?.hideTips && state.showAnnouncement;
   useEffect(
