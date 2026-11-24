@@ -140,7 +140,7 @@ export const calcEstLiqPrice = (
     markPrice: number;
     positions: API.PositionTPSLExt[] | null;
     symbolInfo: API.SymbolExt;
-    sumUnitaryFunding: number;
+    sumUnitaryFunding: number | undefined;
     symbolLeverage?: number;
   },
 ) => {
@@ -187,6 +187,8 @@ export const calcEstLiqPrice = (
       },
     });
   } else {
+    if (sumUnitaryFunding == null) return null;
+
     let isolatedPositionMargin = 0,
       costPosition = 0,
       positionQty = 0,

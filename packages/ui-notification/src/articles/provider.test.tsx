@@ -895,7 +895,7 @@ describe("production announcement provider", () => {
     expect(fixture.detail).not.toHaveBeenCalled();
     expect(result.current.scaffoldState).toMatchObject({
       hasUnread: false,
-      showAnnouncement: false,
+      showAnnouncement: true,
     });
   });
   it("localizes list titles without requiring content and falls back whole detail translations", () => {
@@ -931,9 +931,11 @@ describe("production announcement provider", () => {
       "English body",
     );
   });
-  it("opens only after a publish push and keeps unread when cards close", async () => {
+  it("keeps publication unread when cards close and clears it when opening the bell", async () => {
+    fixture.active.mockResolvedValueOnce(activeResponse([]));
     const { result } = renderHook(useAnnouncementArticles, { wrapper });
     await settle();
+    expect(result.current.scaffoldState?.showAnnouncement).toBe(false);
     fixture.list.mockResolvedValue(response([row(1, 20)]));
     await push(1, 20);
     expect(result.current.scaffoldState).toMatchObject({
@@ -964,6 +966,7 @@ describe("production announcement provider", () => {
     });
     await settle();
     expect(result.current.scaffoldState?.hasUnread).toBe(true);
+    act(() => result.current.scaffoldState?.closeTips());
     act(() => {
       localStorage.setItem(unreadKey("a"), "false");
       localStorage.setItem(unreadKey("b"), "true");
@@ -1164,8 +1167,12 @@ describe("production announcement provider", () => {
   });
   it("revalidates on public reconnect, foreground, online and hourly ticks without reminding", async () => {
     vi.useFakeTimers();
+    fixture.active.mockResolvedValueOnce(activeResponse([]));
     const { result } = renderHook(useAnnouncementArticles, { wrapper });
     await settle();
+    fixture.active.mockImplementation(async () =>
+      activeResponse([full(2, 20)]),
+    );
     await act(async () =>
       fixture.connection?.({ type: "open", isPrivate: true }),
     );
@@ -1190,6 +1197,7 @@ describe("production announcement provider", () => {
       hasUnread: false,
       showAnnouncement: false,
     });
+    expect(result.current.scaffoldState?.cardTips?.[0].announcement_id).toBe(2);
   });
   it("shares a 60-second foreground window across focus, visibility and pageshow", async () => {
     vi.useFakeTimers();
@@ -1690,6 +1698,256 @@ describe("v1.5 public reads", () => {
 });
 
 describe("active-card loading lifecycle", () => {
+  it("opens with the active article body before any push and leaves the bell unread state alone", async () => {
+    const { result } = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    expect(result.current).toMatchObject({
+      showAnnouncement: true,
+      hasUnread: false,
+      cardTips: [{ title: "English title", message: "English body" }],
+    });
+    expect(fixture.detail).not.toHaveBeenCalled();
+  });
+
+  it("opens after retrying an unsuccessful initial active request", async () => {
+    vi.useFakeTimers();
+    fixture.active.mockRejectedValueOnce(new Error("offline"));
+    const { result } = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    expect(result.current).toMatchObject({
+      cardStatus: "error",
+      showAnnouncement: false,
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current).toMatchObject({
+      cardStatus: "ready",
+      showAnnouncement: true,
+      hasUnread: false,
+    });
+    expect(fixture.list).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "empty",
+    "expired",
+    "no deadline",
+    "hidden source",
+    "filtered market",
+  ] as const)(
+    "keeps the initial carousel closed when the active response is %s",
+    async (kind) => {
+      const listing = full();
+      listing.category = "LISTINGS";
+      listing.translations.en.title = "$ETH listing";
+      const rows = {
+        empty: [],
+        expired: [{ ...full(), notification_card_end_time: Date.now() }],
+        "no deadline": [{ ...full(), notification_card_end_time: null }],
+        "hidden source": [{ ...full(), is_official: true }],
+        "filtered market": [listing],
+      }[kind];
+      if (kind === "hidden source")
+        fixture.widgetConfigs = { announcement: { excludeOfficial: true } };
+      fixture.active.mockResolvedValue(activeResponse(rows));
+      const { result } = renderHook(useAnnouncement, { wrapper });
+      await settle();
+      expect(result.current).toMatchObject({
+        cardStatus: "ready",
+        showAnnouncement: false,
+        hasUnread: false,
+      });
+    },
+  );
+
+  it("rechecks initial listing cards when the market list becomes ready", async () => {
+    fixture.markets = [];
+    const listing = full();
+    listing.category = "LISTINGS";
+    listing.translations.en.title = "$ETH listing";
+    fixture.active.mockResolvedValue(activeResponse([listing]));
+    const { result, rerender } = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    expect(result.current).toMatchObject({
+      cardStatus: "ready",
+      showAnnouncement: false,
+      cardTips: [],
+    });
+    fixture.markets = [{ symbol: "PERP_ETH_USDC" }];
+    rerender();
+    expect(result.current).toMatchObject({
+      showAnnouncement: true,
+      hasUnread: false,
+      cardTips: [{ title: "$ETH listing", message: "English body" }],
+    });
+    expect(fixture.active).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an initial listing pending when a campaign is shown and closed first", async () => {
+    fixture.markets = [];
+    const listing: AnnouncementArticle = {
+      ...full(2),
+      category: "LISTINGS",
+      translations: { en: { title: "$ETH listing", content: "Listing body" } },
+    };
+    fixture.active.mockResolvedValue(activeResponse([full(), listing]));
+    const { result, rerender } = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    expect(result.current.showAnnouncement).toBe(true);
+    expect(
+      result.current.cardTips?.map((card) => card.announcement_id),
+    ).toEqual([1]);
+    act(() => result.current.closeTips());
+    expect(result.current.showAnnouncement).toBe(false);
+
+    fixture.markets = [{ symbol: "PERP_ETH_USDC" }];
+    rerender();
+    expect(result.current.showAnnouncement).toBe(true);
+    expect(result.current.hasUnread).toBe(false);
+    expect(fixture.active).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a recovered card eligible for its push after the bell opens with the carousel closed", async () => {
+    fixture.active.mockResolvedValueOnce(activeResponse([]));
+    const { result } = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    await act(async () => window.dispatchEvent(new Event("online")));
+    expect(
+      result.current.cardTips?.map((card) => card.announcement_id),
+    ).toEqual([1]);
+    expect(result.current.showAnnouncement).toBe(false);
+
+    act(() => result.current.openMessageCenter?.());
+    await push(1, 10);
+    expect(result.current.showAnnouncement).toBe(true);
+    expect(result.current.hasUnread).toBe(true);
+  });
+
+  it("does not dismiss a card hidden by hideTips when opening the bell", async () => {
+    const hidden = renderHook(() => useAnnouncement({ hideTips: true }), {
+      wrapper,
+    });
+    await settle();
+    expect(hidden.result.current.showAnnouncement).toBe(false);
+    act(() => hidden.result.current.openMessageCenter?.());
+    hidden.unmount();
+
+    const visible = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    expect(visible.result.current.showAnnouncement).toBe(true);
+  });
+
+  it("dismisses ordinary cards shown in a carousel opened by maintenance", async () => {
+    fixture.active.mockResolvedValueOnce(activeResponse([]));
+    const { result, rerender } = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    await act(async () => window.dispatchEvent(new Event("online")));
+    expect(result.current.showAnnouncement).toBe(false);
+    fixture.maintenance = { startTime: 10, endTime: 20 };
+    rerender();
+    await settle();
+    expect(result.current.showAnnouncement).toBe(true);
+    expect(
+      result.current.cardTips?.map((card) => card.announcement_id),
+    ).toEqual(["-1", 1]);
+
+    act(() => result.current.closeTips());
+    await push(1, 10);
+    expect(result.current.showAnnouncement).toBe(false);
+  });
+
+  it.each(["closeTips", "openMessageCenter"] as const)(
+    "remembers all dismissed cards after %s, a locale change and a remount",
+    async (action) => {
+      fixture.active.mockResolvedValue(activeResponse([full(1, 20), full(2)]));
+      const { result, rerender, unmount } = renderHook(useAnnouncement, {
+        wrapper,
+      });
+      await settle();
+      expect(result.current.showAnnouncement).toBe(true);
+      act(() => result.current[action]?.());
+
+      fixture.locale = "ja";
+      rerender();
+      await settle();
+      expect(result.current.cardTips?.[0].message).toBe("日本語本文");
+      expect(result.current.showAnnouncement).toBe(false);
+      unmount();
+
+      const remounted = renderHook(useAnnouncement, { wrapper });
+      await settle();
+      expect(remounted.result.current.showAnnouncement).toBe(false);
+      await push(1, 20);
+      expect(remounted.result.current.showAnnouncement).toBe(false);
+      await push(2, 10);
+      expect(remounted.result.current.showAnnouncement).toBe(false);
+
+      fixture.active.mockResolvedValue(activeResponse([full(1, 21), full(2)]));
+      await push(1, 21);
+      expect(remounted.result.current.showAnnouncement).toBe(true);
+    },
+  );
+
+  it("opens for a new publication even when a newer version of another card was dismissed", async () => {
+    fixture.active.mockResolvedValue(activeResponse([full(1, 30)]));
+    const { result } = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    act(() => result.current.closeTips());
+    fixture.active.mockResolvedValue(
+      activeResponse([full(1, 30), full(2, 20)]),
+    );
+    await push(2, 20);
+    expect(result.current.showAnnouncement).toBe(true);
+  });
+
+  it("keeps dismissed versions scoped to the API environment and broker", async () => {
+    const { result, rerender } = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    act(() => result.current.closeTips());
+    fixture.brokerId = "b";
+    rerender();
+    await settle();
+    expect(result.current.showAnnouncement).toBe(true);
+    act(() => result.current.closeTips());
+
+    fixture.apiBaseUrl = "https://testnet.example";
+    rerender();
+    await settle();
+    expect(result.current.showAnnouncement).toBe(true);
+
+    fixture.apiBaseUrl = "https://api.example";
+    fixture.brokerId = "a";
+    rerender();
+    await settle();
+    expect(result.current.showAnnouncement).toBe(false);
+  });
+
+  it("dismisses the last visible card when the bell opens during a locale read", async () => {
+    const { result, rerender, unmount } = renderHook(useAnnouncement, {
+      wrapper,
+    });
+    await settle();
+    expect(result.current.showAnnouncement).toBe(true);
+
+    let finish!: (data: ReturnType<typeof activeResponse>) => void;
+    fixture.active.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    fixture.locale = "ja";
+    rerender();
+    expect(result.current.cardStatus).toBe("loading");
+    act(() => result.current.openMessageCenter?.());
+    await act(async () => finish(activeResponse()));
+    expect(result.current.showAnnouncement).toBe(false);
+    unmount();
+
+    const remounted = renderHook(useAnnouncement, { wrapper });
+    await settle();
+    expect(remounted.result.current.showAnnouncement).toBe(false);
+  });
+
   it("preserves an open carousel across an asynchronous language change", async () => {
     const { result, rerender } = renderHook(() => useAnnouncement(), {
       wrapper,

@@ -71,6 +71,25 @@ test("price mode leaves the candle cache untouched", () => {
   assert.equal(chart.nextCandleScale, cachedScale);
 });
 
+test("price mode plots a new quote before the next heartbeat", () => {
+  const latest = { timestamp: now + 100, price: 73_354.2 };
+  const chart = computeChartGeometry({
+    ...base,
+    chartMode: "price",
+    selectedRow: { expire_at: now + 1_000 },
+    now,
+    candles: [],
+    points: [{ timestamp: now - 500, price: 73_354.5 }, latest],
+    openingPrice: 73_354.4,
+    currentPrice: latest.price,
+    cachedScale: undefined,
+  });
+  assert.equal(chart.hoverPoints.length, 2);
+  assert.equal(chart.hoverPoints.at(-1)?.timestamp, latest.timestamp);
+  assert.equal(chart.hoverPoints.at(-1)?.xRatio, 1);
+  assert.equal(chart.endpointYRatio, chart.currentY / HEIGHT);
+});
+
 test("candle mode caches a scale that covers the visible range", () => {
   const candles = Array.from({ length: 10 }, (_, index) => ({
     timestamp: now - CANDLE_WINDOW_MS + index * CANDLE_INTERVAL_MS,

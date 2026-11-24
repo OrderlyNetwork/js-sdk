@@ -99,6 +99,8 @@ function harness() {
     detailBySlug,
     onNotify,
     visible: () => true,
+    hasMarketData: () => true,
+    onDismiss: vi.fn(),
   });
   stores.push(store);
   return { store, server, list, active, detail, detailBySlug, onNotify };
@@ -223,6 +225,8 @@ describe("announcement source contract", () => {
       detail,
       detailBySlug: vi.fn(),
       visible: () => true,
+      hasMarketData: () => true,
+      onDismiss: vi.fn(),
       onNotify: vi.fn(),
     });
     stores.push(store);
@@ -240,14 +244,15 @@ describe("announcement source contract", () => {
 });
 
 describe("independent public views", () => {
-  it("initializes the five-row bell and active cards silently without detail requests", async () => {
+  it("opens initial active cards without detail requests or an unread notification", async () => {
     const { store, list, active, detail, onNotify } = harness();
     await store.refresh();
     expect(list).toHaveBeenCalledWith({ page: 1, size: 5 });
     expect(active).toHaveBeenCalledWith("en");
     expect(store.getSnapshot()).toMatchObject({
       lastUpdatedTime: 10,
-      cardOpen: false,
+      cardOpen: true,
+      reminderVersion: 1,
       status: "ready",
       active: { total: 1, status: "ready" },
     });
@@ -371,7 +376,7 @@ describe("push verification", () => {
     expect(store.getSnapshot().details["55"].article).toEqual(article(55, 20));
     expect(store.getSnapshot().rows[0].announcement_id).toBe(9);
   });
-  it("does not lose a push after a silent read and deduplicates older and duplicate versions", async () => {
+  it("still verifies a push after an initial read and deduplicates older and duplicate versions", async () => {
     const { store, server, onNotify } = harness();
     server.rows = [article(1, 30)];
     await store.refresh();
@@ -746,6 +751,7 @@ describe("cross-view races", () => {
       last_updated_time: 999,
     });
     await store.refresh();
+    store.closeTips();
     server.rows = [article(1, 20)];
     const cards = deferred<ReturnType<typeof activeResponse>>();
     active.mockReturnValueOnce(cards.promise);
@@ -754,12 +760,13 @@ describe("cross-view races", () => {
     expect(store.getSnapshot().cardOpen).toBe(false);
     cards.resolve(activeResponse([article(1, 20)]));
     await vi.waitFor(() => expect(store.getSnapshot().cardOpen).toBe(true));
-    expect(store.getSnapshot().reminderVersion).toBe(1);
+    expect(store.getSnapshot().reminderVersion).toBe(2);
   });
   it("retries failed active reads and preserves their pending card reminder independently of unread", async () => {
     vi.useFakeTimers();
     const { store, server, active, onNotify } = harness();
     await store.refresh();
+    store.closeTips();
     server.rows = [article(1, 20)];
     active.mockRejectedValueOnce({ status: 503 });
     store.notify({ announcement_id: 1, updated_time: 20 });
@@ -773,7 +780,7 @@ describe("cross-view races", () => {
     expect(store.getSnapshot()).toMatchObject({
       active: { status: "ready" },
       cardOpen: true,
-      reminderVersion: 1,
+      reminderVersion: 2,
     });
     expect(onNotify).toHaveBeenCalledTimes(1);
   });
@@ -866,6 +873,8 @@ describe("source-filtered server pages", () => {
         detail: vi.fn(),
         detailBySlug: vi.fn(),
         visible: () => true,
+        hasMarketData: () => true,
+        onDismiss: vi.fn(),
         onNotify: vi.fn(),
       });
       stores.push(store);

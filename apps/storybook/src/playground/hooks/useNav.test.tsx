@@ -15,9 +15,8 @@ vi.mock("../perpSymbolStorage", () => ({
 }));
 
 const initialEntry =
-  "/en/announcement/release-notes?networkId=testnet&category=legal&page=2&is_official=true";
+  "/en/announcement/release-notes?networkId=testnet&category=legal&source=official&page=2&is_official=true&feature=one&feature=two";
 beforeEach(async () => {
-  window.history.replaceState({}, "", initialEntry);
   await i18n.changeLanguage("en");
 });
 afterEach(() => {
@@ -25,7 +24,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup() {
+function setup(entry = initialEntry) {
+  window.history.replaceState({}, "", entry);
   return renderHook(
     () => ({
       ...useNav(),
@@ -34,7 +34,7 @@ function setup() {
     }),
     {
       wrapper: ({ children }: PropsWithChildren) => (
-        <MemoryRouter initialEntries={[initialEntry]}>{children}</MemoryRouter>
+        <MemoryRouter initialEntries={[entry]}>{children}</MemoryRouter>
       ),
     },
   );
@@ -69,16 +69,42 @@ describe("Playground global announcement navigation", () => {
     expect(`${pathname}${search}${hash}`).toBe(expected);
   });
 
-  it("retains ordinary navigation's query inheritance", () => {
-    const { result } = setup();
-    act(() =>
-      result.current.onRouteChange({ href: "/markets", name: "Markets" }),
-    );
-    expect(result.current.location.pathname).toBe("/en/markets");
-    expect(result.current.location.search).toBe(
-      new URL(initialEntry, window.location.origin).search,
-    );
-  });
+  it.each([
+    [
+      initialEntry,
+      "/",
+      "/en/perp/PERP_ETH_USDC?networkId=testnet&feature=one&feature=two",
+    ],
+    [
+      "/en/announcement/release-notes?is_official=true",
+      "/perp/PERP_ETH_USDC",
+      "/en/perp/PERP_ETH_USDC",
+    ],
+    [
+      "/zh/announcement?category=legal&source=community&page=2",
+      "/markets",
+      "/zh/markets",
+    ],
+    [
+      initialEntry,
+      "/markets?source=market&page=3",
+      "/en/markets?source=market&page=3",
+    ],
+    [initialEntry, "/en/announcement/release-notes", initialEntry],
+    [
+      "/en/markets?source=market&page=3",
+      "/",
+      "/en/perp/PERP_ETH_USDC?source=market&page=3",
+    ],
+  ])(
+    "navigates from %s to %s with the correct query",
+    (entry, href, expected) => {
+      const { result } = setup(entry);
+      act(() => result.current.onRouteChange({ href, name: href }));
+      const { pathname, search } = result.current.location;
+      expect(`${pathname}${search}`).toBe(expected);
+    },
+  );
 
   it("preserves replacement navigation", () => {
     const { result } = setup();

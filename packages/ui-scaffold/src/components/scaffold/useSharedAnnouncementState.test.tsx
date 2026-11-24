@@ -93,6 +93,31 @@ describe("shared maintenance and announcement cards", () => {
     expect(result.current.state.showAnnouncement).toBe(true);
     expect(result.current.state.cardSession).toBe(session + 1);
   });
+  it("reopens with an edited older announcement ahead of the newest publication", () => {
+    const older = {
+      ...article(95),
+      published_time: now - 20_000,
+      updated_time: now - 20_000,
+    };
+    const newer = article(98);
+    const { result } = renderHook(() => useHarness([]));
+    act(() => result.current.setTips([newer, older]));
+    expect(result.current.state.cardTips?.[0]).toBe(newer);
+    const session = result.current.state.cardSession!;
+
+    act(() => result.current.state.closeTips());
+    expect(result.current.state.showAnnouncement).toBe(false);
+
+    const edited = { ...older, updated_time: now };
+    act(() => {
+      result.current.setTips([newer, edited]);
+      result.current.setOpen(true);
+      result.current.setReminderVersion((version) => version + 1);
+    });
+    expect(result.current.state.showAnnouncement).toBe(true);
+    expect(result.current.state.cardSession).toBe(session + 1);
+    expect(result.current.state.cardTips).toEqual([edited, newer]);
+  });
   it("rejects newly supplied expired cards even if no previous deadline timer ran", () => {
     const { result } = renderHook(() => useHarness([]));
     act(() => {
@@ -236,6 +261,32 @@ describe("shared maintenance and announcement cards", () => {
       now,
     );
     expect(cards.map((tip) => tip.announcement_id)).toEqual([2, "-1"]);
+  });
+  it("puts maintenance first on ties and treats missing update times as zero", () => {
+    const first = article(95);
+    const second = article(98);
+    const tiedMaintenance = {
+      ...maintenance,
+      updated_time: first.updated_time,
+    };
+    const missingTime = {
+      ...article(99),
+      published_time: now,
+      updated_time: undefined,
+    };
+    const zeroTime = { ...article(100), updated_time: 0 };
+    const cards = mergeAnnouncementCards(
+      [missingTime, first, second, zeroTime],
+      [tiedMaintenance],
+      now,
+    );
+    expect(cards).toEqual([
+      tiedMaintenance,
+      first,
+      second,
+      missingTime,
+      zeroTime,
+    ]);
   });
   it("returns legacy maintenance state when no article state is available", () => {
     const legacy: ScaffoldAnnouncementState = {

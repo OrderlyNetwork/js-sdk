@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react-hooks";
 import {
+  API,
   MarginMode,
   OrderLevel,
   OrderSide,
@@ -13,6 +14,7 @@ import {
 import { useOrderEntry } from "../useOrderEntry";
 
 const mockSymbol = "PERP_BTC_USDC";
+const koruSymbol = "PERP_KORU_USDC_mythos";
 const mockGeneratedOrder = {
   symbol: mockSymbol,
   side: OrderSide.BUY,
@@ -32,6 +34,10 @@ const mockValidate = jest.fn();
 const mockGenerateOrder = jest.fn();
 let mockRealOrderEntry = false;
 let mockMarkPrice = 100;
+let mockTotalCollateral = 0;
+let mockAccountInfo:
+  | Pick<API.AccountInfo, "futures_taker_fee_rate">
+  | undefined;
 let mockOrderbookUpdate: ((data: unknown) => void) | undefined;
 const mockPositionRows: Array<{
   symbol: string;
@@ -58,15 +64,18 @@ const mockPortfolio = {
 };
 
 jest.mock("../../../orderly/appStore", () => ({
-  useAccountInfo: () => undefined,
+  ...jest.requireActual("../../../orderly/appStore"),
+  useAccountInfo: () => mockAccountInfo,
   useAppStore: {
     getState: () => ({ portfolio: mockPortfolio }),
   },
 }));
 
 jest.mock("../../../orderly/orderlyHooks", () => ({
-  useCollateral: () => ({ freeCollateral: 0, totalCollateral: 0 }),
-  useFundingRatesStore: () => ({}),
+  useCollateral: () => ({
+    freeCollateral: 0,
+    totalCollateral: mockTotalCollateral,
+  }),
   useMaxQty: jest.fn(() => 10),
   useSymbolLeverageMap: () => ({
     getSymbolLeverage: () => 10,
@@ -81,6 +90,7 @@ jest.mock("../../../orderly/orderlyHooks", () => ({
         base_tick: 0.0001,
         price_range: 0.05,
       }),
+    [koruSymbol]: () => mockCreateSymbolConfig({ symbol: koruSymbol }),
   }),
 }));
 
@@ -158,8 +168,11 @@ const mockUseMaxQty = jest.requireMock("../../../orderly/orderlyHooks")
 const mockGetOrderReferencePriceFromOrder = jest.requireMock(
   "../../../utils/order/orderPrice",
 ).getOrderReferencePriceFromOrder as jest.Mock;
+const { useAppStore: mockFundingStore } = jest.requireActual<
+  typeof import("../../../orderly/appStore")
+>("../../../orderly/appStore");
 
-describe("useOrderEntry USDC borrow limit submission guard", () => {
+describe("useOrderEntry", () => {
   beforeEach(() => {
     mockCreateOrder.mockReset();
     mockValidate.mockReset().mockResolvedValue({});
@@ -176,6 +189,9 @@ describe("useOrderEntry USDC borrow limit submission guard", () => {
     mockPortfolio.perpUnsettledPnL = 0;
     mockPositionRows.splice(0);
     mockOrderbookUpdate = undefined;
+    mockAccountInfo = undefined;
+    mockTotalCollateral = 0;
+    mockFundingStore.setState({ fundingRates: undefined });
   });
 
   const publishOrderbook = () => {
@@ -186,6 +202,67 @@ describe("useOrderEntry USDC borrow limit submission guard", () => {
       });
     });
   };
+
+  it("estimates the cross-margin liquidation price before funding rates load", () => {
+    mockAccountInfo = { futures_taker_fee_rate: 6 };
+    mockTotalCollateral = 10;
+    mockFormattedOrder.margin_mode = MarginMode.CROSS;
+    const { result, rerender } = renderHook(() =>
+      useOrderEntry(mockSymbol, {
+        initialOrder: { margin_mode: MarginMode.CROSS },
+      }),
+    );
+    publishOrderbook();
+    mockFormattedOrder.order_quantity = "1";
+    rerender();
+
+    expect(result.current.estLiqPrice).toBeGreaterThan(0);
+    expect(result.current.estLiqPrice).toBeLessThan(mockMarkPrice);
+  });
+
+  it("updates the KORU liquidation estimate when its funding rate arrives", () => {
+    mockAccountInfo = { futures_taker_fee_rate: 6 };
+    Object.assign(mockFormattedOrder, {
+      symbol: koruSymbol,
+      order_quantity: "1",
+    });
+    const fundingRate: API.FundingRate = {
+      symbol: koruSymbol,
+      est_funding_rate: 0,
+      est_funding_rate_timestamp: 0,
+      last_funding_rate: 0,
+      last_funding_rate_timestamp: 0,
+      next_funding_time: 0,
+      sum_unitary_funding: 0,
+    };
+    const { result, rerender } = renderHook(
+      ({ symbol }) =>
+        useOrderEntry(symbol, {
+          initialOrder: { margin_mode: MarginMode.ISOLATED },
+        }),
+      { initialProps: { symbol: koruSymbol } },
+    );
+
+    expect(result.current.estLiqPrice).toBeNull();
+    expect(result.current.estLiqPriceDistance).toBeNull();
+    publishOrderbook();
+
+    const { setFundingRates } = mockFundingStore.getState().actions;
+    act(() =>
+      setFundingRates({ [mockSymbol]: { ...fundingRate, symbol: mockSymbol } }),
+    );
+    expect(result.current.estLiqPrice).toBeNull();
+
+    act(() => setFundingRates({ [koruSymbol]: fundingRate }));
+    expect(result.current.estLiqPrice).toBeGreaterThan(0);
+    expect(result.current.estLiqPrice).toBeLessThan(mockMarkPrice);
+    expect(result.current.estLiqPriceDistance).toBeGreaterThan(0);
+
+    mockFormattedOrder.symbol = mockSymbol;
+    rerender({ symbol: mockSymbol });
+    expect(result.current.estLiqPrice).toBeNull();
+    expect(result.current.estLiqPriceDistance).toBeNull();
+  });
 
   it("uses ordinary Perp PnL for borrowing while Binary equity changes", () => {
     mockPortfolio.holding[0].holding = -100;

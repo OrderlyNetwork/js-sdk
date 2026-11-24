@@ -56,6 +56,11 @@ export type AnnouncementScaffoldState = {
   retry?: () => void;
 };
 
+export const dismissDisplayedCards = Symbol("dismissDisplayedCards");
+export type AnnouncementDismissAction = (() => void) & {
+  [dismissDisplayedCards]?: (cards: readonly AnnouncementSummary[]) => void;
+};
+
 /**
  * Custom source contract. Required members supply bell data; optional members support cards and paginated/detail reads.
  */

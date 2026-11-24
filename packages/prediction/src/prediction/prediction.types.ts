@@ -226,7 +226,7 @@ export interface PredictionMarketsState {
   isOrderTradable(symbol?: string): boolean;
 }
 
-/** Only a mounted trading page supplies live valuation to account tables. */
+/** Selected market context supplied by the trading page. */
 export type PredictionHoldingsMarketView = {
   selectedRow?: API.BinaryInfoRow;
   outcomePrices: Record<PredictionOutcome, number | undefined>;

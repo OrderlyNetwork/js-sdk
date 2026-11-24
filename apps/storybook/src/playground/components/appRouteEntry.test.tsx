@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { act, create } from "react-test-renderer";
+import { render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import AppRoute from "../routes";
 
@@ -58,3 +60,38 @@ it.each(["/prediction/BTC%2F5M", "/predict/BTC%2F5M"])(
     act(() => root.unmount());
   },
 );
+
+it("uses the query of the Perps index when redirecting to the remembered symbol", async () => {
+  mocks.createRouter.mockClear();
+  window.history.replaceState(
+    {},
+    "",
+    "/en/announcement/article?is_official=true",
+  );
+  const app = render(<AppRoute />);
+  const routes = mocks.createRouter.mock.calls[0][0];
+  const perpIndex = routes[0].children
+    ?.find((route) => route.path === ":lang")
+    ?.children?.find((route) => route.path === "perp")
+    ?.children?.find((route) => route.index);
+  app.unmount();
+
+  function CurrentUrl() {
+    const { pathname, search } = useLocation();
+    return <div>{pathname + search}</div>;
+  }
+
+  const view = render(
+    <MemoryRouter initialEntries={["/en/perp?networkId=testnet"]}>
+      <Routes>
+        <Route path="/en/perp" element={perpIndex?.element} />
+        <Route path="/en/perp/:symbol" element={<CurrentUrl />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  try {
+    await view.findByText("/en/perp/PERP_BTC_USDC?networkId=testnet");
+  } finally {
+    view.unmount();
+  }
+});

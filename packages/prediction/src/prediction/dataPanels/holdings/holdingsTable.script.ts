@@ -1,8 +1,10 @@
 import { useMemo } from "react";
+import { useMarkPricesStream } from "@orderly.network/hooks";
 import type { API } from "@orderly.network/types";
 import { Decimal, getTimestamp } from "@orderly.network/utils";
 import { binaryHistoryWindow } from "../../binary/binaryHistory";
 import { predictionPositionKey } from "../../binary/binaryManagedPositions";
+import { binaryOutcomeMarkPrice } from "../../binary/binaryMarkPrice";
 import { complementPrice } from "../../binary/binaryOrderRules";
 import {
   mergeBinaryDetail,
@@ -52,6 +54,7 @@ export const buildHoldingsPositionRows = (
   getPositionState?: (
     position: PredictionPosition,
   ) => PredictionAccountPanelState,
+  markPrices?: Readonly<Record<string, number>>,
 ): HoldingsPositionRow[] =>
   state.positions.filter(matches).map((position) => {
     const isSelectedRound =
@@ -74,16 +77,15 @@ export const buildHoldingsPositionRows = (
           ? roundInfo!.settlement_price_per_share!
           : complementPrice(roundInfo!.settlement_price_per_share!)
         : undefined;
+    const liveMark = position.symbol
+      ? binaryOutcomeMarkPrice(markPrices?.[position.symbol], position.outcome)
+      : undefined;
+    const mark = liveMark ?? position.markPrice;
+    const isExpired = expireAt != null && now >= expireAt;
+    const isValidMark =
+      mark != null && Number.isFinite(mark) && mark >= 0 && mark <= 1;
     const lastPrice =
-      settlementPrice ??
-      (expireAt != null && now >= expireAt
-        ? undefined
-        : position.markPrice != null &&
-            Number.isFinite(position.markPrice) &&
-            position.markPrice >= 0 &&
-            position.markPrice <= 1
-          ? position.markPrice
-          : undefined);
+      settlementPrice ?? (!isExpired && isValidMark ? mark : undefined);
     return {
       id: predictionPositionKey(position),
       position,
@@ -115,9 +117,11 @@ export const useHoldingsPositionRows = (
   getPositionState?: (
     position: PredictionPosition,
   ) => PredictionAccountPanelState,
-): HoldingsPositionRow[] =>
-  useMemo(
-    () => buildHoldingsPositionRows(state, matches, getPositionState),
+): HoldingsPositionRow[] => {
+  const { data: markPrices } = useMarkPricesStream();
+  return useMemo(
+    () =>
+      buildHoldingsPositionRows(state, matches, getPositionState, markPrices),
     [
       state.positions,
       matches,
@@ -126,5 +130,7 @@ export const useHoldingsPositionRows = (
       state.availableQuantity,
       state.roundBySymbol,
       getPositionState,
+      markPrices,
     ],
   );
+};

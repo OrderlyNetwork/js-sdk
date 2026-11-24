@@ -10,6 +10,7 @@ source contracts are documented in the types and JSDoc linked from the
 - [First-time integration checklist](#first-time-integration-checklist)
 - [Dependencies and styles](#dependencies-and-styles)
 - [1. Configure navigation](#1-configure-navigation)
+  - [Query inheritance when leaving announcements](#query-inheritance-when-leaving-announcements)
   - [Standalone navigation adapter](#standalone-navigation-adapter)
 - [2. Register routes and choose the source](#2-register-routes-and-choose-the-source)
   - [Announcement navigation entries](#announcement-navigation-entries)
@@ -65,28 +66,76 @@ your host router with these rules:
 - Scaffold's bell and cards require `Scaffold.routerAdapter`, even when global
   navigation is configured.
 - For `scope: "announcement"`, use only the destination query and hash in
-  `option.href`, clearing either when absent. Do not merge removed category,
-  source, page or `is_official` parameters back into the URL. The page, bell and
-  cards supply this scope for local announcement navigation. Keep other routes'
-  existing query/hash behavior unchanged.
+  `option.href`, clearing either when absent. The page, bell and cards supply
+  this scope for local announcement navigation.
+- When the main menu or another ordinary navigation leaves an announcement
+  route, [filter the inherited query](#query-inheritance-when-leaving-announcements)
+  before applying the destination query.
 - Preserve locale prefixes, the destination hash and `option.replace`. Honor
   `target: "_blank"` for external links; navigate internal links within the app.
 
 For apps also using Prediction, extend the existing callback with the
-[shared navigation example](https://github.com/OrderlyNetwork/js-sdk/blob/main/packages/prediction/docs/integration-guide.md#navigation-callbacks)
-and reuse it for the app provider and Scaffold. It handles announcement query
-replacement without changing suffix inheritance for other navigation.
+[shared navigation example](../../prediction/docs/integration-guide.md#navigation-callbacks)
+and reuse it for the app provider and Scaffold.
 
 When using SDK `generatePath`, `search: ""` inherits the browser's current query.
 Pass `search: "?"` to clear it explicitly, then remove a trailing empty `?` from
 the generated URL before appending the destination hash. Preserve arbitrary host
 context and repeated query values supplied by the destination.
 
+### Query inheritance when leaving announcements
+
+When navigating from the announcement list or detail to another feature,
+remove `is_official`, `category`, `source`, and `page` from the query being
+inherited. Keep host context such as `brokerId`, `networkId`, and repeated
+parameters. If the destination supplies its own query, apply the host's existing
+replacement or merge rules after filtering. For instance, a destination's own
+`page=3` still applies.
+
+Call this helper in the host's ordinary navigation handler. Pass pathnames
+relative to the app root after removing any locale or router basename prefix
+and resolving host route aliases.
+
+```ts
+// src/announcementSearch.ts
+export function getInheritedSearch(
+  currentPathname: string,
+  destinationPathname: string,
+  currentSearch: string,
+): string {
+  const announcementPath = /^\/announcement(?:\/|$)/i;
+  if (
+    !announcementPath.test(currentPathname) ||
+    announcementPath.test(destinationPathname)
+  ) {
+    return currentSearch;
+  }
+
+  const params = new URLSearchParams(currentSearch);
+  for (const key of ["is_official", "category", "source", "page"]) {
+    params.delete(key);
+  }
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+```
+
+When the host merges queries, start with the helper's result and replace the
+inherited values for each key supplied by the destination. When the host
+replaces the query, use the helper's result only when the destination omits its
+query. Pass an explicit `search: "?"` to `generatePath` whenever the resulting
+query is empty.
+
+With `PERP_ETH_USDC` as the remembered symbol, clicking Trading from
+`/en/announcement/release-notes?networkId=testnet&is_official=true` opens
+`/en/perp/PERP_ETH_USDC?networkId=testnet`.
+
 ### Standalone navigation adapter
 
 An app without Prediction can extend its existing navigation callback with this
-host-local helper. It handles announcement destinations while delegating other
-routes to the existing handler, preserving their aliases and query/hash rules.
+host-local helper. It handles announcement-scoped requests and delegates ordinary
+navigation to `onOtherRouteChange`. Apply the query filtering above in that
+handler, where the host already resolves aliases and inherits query parameters.
 
 ```ts
 import type { RouterAdapter } from "@orderly.network/types";
@@ -179,9 +228,9 @@ const routerAdapter = createRouterAdapter({
 ```
 
 The SDK supplies `scope: "announcement"` for its announcement links. A host's
-custom announcement buttons must supply it too. These helpers illustrate the
-same behavior as the templates' shared `useNav`; an existing adapter can add the
-announcement branch directly without introducing another wrapper.
+custom announcement buttons that supply a complete destination query and hash
+should also pass this scope. An existing adapter can implement both rules
+directly.
 
 To override navigation for the page only:
 
@@ -337,6 +386,11 @@ Locale normalization must retain the destination query, including `is_official`,
 and client hash. A deployed SPA needs history fallback for both list and detail
 URLs; SSR hosts must resolve those URLs through their server routing.
 
+When a host index route redirects again, such as `/perp` appending the
+remembered symbol, carry forward the active route's query at redirect time.
+In React Router, read `useLocation().search` inside the redirect component so
+the final URL uses the query that reached `/perp`.
+
 ### Page titles and server boundaries
 
 Include both the list and detail paths in the host's title mapping, including
@@ -444,16 +498,16 @@ import { AnnouncementProvider } from "@orderly.network/ui-notification";
 </AnnouncementProvider>;
 ```
 
-| Existing customization                       | Migration                                                                                                                                                                                                     |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Carousel built from `useAnnouncement().tips` | Use `cardTips` for the carousel. Keep `tips` for the bell; its ordinary announcements come from the first server page (size 5), with adapter and market filtering applied, plus maintenance reminders.        |
-| Custom bell using `tips`                     | For access beyond the first server page, wire `AnnouncementCenterUI.onViewAll` to the list or provide a paginated host view. Scaffold already wires View all.                                                 |
-| Custom unread indicator                      | Use `hasUnread`. Call `openMessageCenter()` when opening the bell. `closeTips()` dismisses cards without clearing unread.                                                                                     |
-| Initial-load popup                           | Ordinary announcements now load silently. New publication/update notifications can open eligible cards; production cards expire at their configured deadlines. Maintenance retains its own reminder behavior. |
-| `dataAdapter.announcementList`               | It applies to bell and paginated list reads, not cards, details or maintenance. Filtering the list does not hide a post's detail or card.                                                                     |
-| Adapter edits to `message`                   | Update translated titles for title-based rows. Preserve slug/source metadata and explicit custom URLs.                                                                                                        |
-| Adapter filtering or inserted rows           | Pagination totals remain server totals; filtered pages can be short or empty.                                                                                                                                 |
-| Custom `API.AnnouncementRow[]` passed to UI  | Convert to `AnnouncementSummary[]`; API categories are uppercase and UI categories are lowercase.                                                                                                             |
+| Existing customization                       | Migration                                                                                                                                                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Carousel built from `useAnnouncement().tips` | Use `cardTips` for the carousel. Keep `tips` for the bell; its ordinary announcements come from the first server page (size 5), with adapter and market filtering applied, plus maintenance reminders. |
+| Custom bell using `tips`                     | For access beyond the first server page, wire `AnnouncementCenterUI.onViewAll` to the list or provide a paginated host view. Scaffold already wires View all.                                          |
+| Custom unread indicator                      | Use `hasUnread`. Call `openMessageCenter()` when opening the bell. `closeTips()` dismisses cards without clearing unread.                                                                              |
+| Initial-load popup                           | Eligible active cards open on initial load without setting unread. Dismissed versions stay closed after reload. New publications and updates can open the carousel.                                    |
+| `dataAdapter.announcementList`               | It applies to bell and paginated list reads, not cards, details or maintenance. Filtering the list does not hide a post's detail or card.                                                              |
+| Adapter edits to `message`                   | Update translated titles for title-based rows. Preserve slug/source metadata and explicit custom URLs.                                                                                                 |
+| Adapter filtering or inserted rows           | Pagination totals remain server totals; filtered pages can be short or empty.                                                                                                                          |
+| Custom `API.AnnouncementRow[]` passed to UI  | Convert to `AnnouncementSummary[]`; API categories are uppercase and UI categories are lowercase.                                                                                                      |
 
 For a custom carousel, `openAnnouncement` below is your host's URL handler. Forward
 local announcement destinations with `scope: "announcement"` and honor external
@@ -558,6 +612,13 @@ integration checks before rollout.
       an absent parameter for platform posts, unless overridden by the page's
       `isOfficial` prop. The list's `source` filter does not select the detail
       source. Returning to the list removes `is_official` and retains list context.
+- [ ] Open an official announcement directly with `is_official=true` and host
+      context such as `networkId=testnet`. Use the main navigation to go to
+      Trading and, in a separate run, Markets. The final URLs retain the host
+      context and omit the inherited announcement filters. Repeat with
+      `is_official` as the only query parameter to verify that the query clears.
+      If Trading goes through `/perp`, verify the final URL after the symbol
+      redirect.
 - [ ] Locale prefixes and destination hashes are preserved where supplied;
       replacement navigation avoids an extra history entry, external link targets
       are respected, and locale switching retains destination query and hash.
@@ -571,8 +632,9 @@ integration checks before rollout.
       RTL arrows work, and desktop navigation is retained.
 - [ ] Official/platform posts follow the configured visibility and broker. A
       detail slug shared by both sources opens the selected source.
-- [ ] Ordinary announcements do not open cards on initial load. Eligible new
-      notifications and card deadlines behave as intended.
+- [ ] Eligible announcements open on initial load. Dismissed versions stay
+      closed after reload or a language change, and eligible new publications
+      and updates can open the carousel.
 - [ ] Custom carousels use `cardTips`; opening the bell updates unread state, and
       closing cards does not clear it. Custom adapters and converted rows render
       correctly, including short or empty filtered pages.
@@ -590,6 +652,7 @@ integration checks before rollout.
 | Bell, card, or View all links do nothing                     | Connect both provider and Scaffold callbacks; see [navigation setup](#1-configure-navigation).                                                                                       |
 | Detail URLs work through clicks but fail on refresh          | Register the detail route and configure server routing or SPA history fallback; see [framework route placement](#framework-route-placement).                                         |
 | Removed filters or an old hash reappear                      | Forward `scope: "announcement"`, use destination suffixes only, and explicitly clear `generatePath` query inheritance; see the [standalone adapter](#standalone-navigation-adapter). |
+| `is_official` appears on Trading or Markets after leaving an announcement | [Filter the inherited query](#query-inheritance-when-leaving-announcements) in ordinary navigation. If a route redirects again, read its active query at redirect time. |
 | Locale or deployment prefix appears twice                    | Apply the prefix once and let a basename-aware router add its own basename; see [framework route placement](#framework-route-placement).                                             |
 | Page is unstyled or the custom return arrow does not mirror  | Check the global SDK stylesheet and generated host classes; see [dependencies and styles](#dependencies-and-styles).                                                                 |
 | Direct SSR load reports hook or server import errors         | Check client rendering boundaries and server-safe title/route imports; see [page titles and server boundaries](#page-titles-and-server-boundaries).                                  |

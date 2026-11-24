@@ -49,7 +49,7 @@ export const fetchIndexPriceRange = async (
       | undefined;
     (rows ?? []).forEach((row) => {
       if (
-        typeof row?.timestamp === "number" &&
+        Number.isFinite(row?.timestamp) &&
         Number.isFinite(row?.index_price)
       ) {
         points.push({ timestamp: row.timestamp, price: row.index_price });
@@ -177,11 +177,18 @@ export const useBinaryUnderlying = ({
     () => aggregateMinuteCandles(isHistoryEmpty ? EMPTY_POINTS : priceHistory),
     [isHistoryEmpty, priceHistory],
   );
-  const chartIndexPrice = trailing.at(-1)?.price ?? history.at(-1)?.price;
-  const currentPrice = chartIndexPrice ?? 0;
+  // Use the same expiry-bounded points for the chart price and the line.
+  const chartIndexPrice = priceHistory.at(-1)?.price;
+  const latestHistoryPoint = history.at(-1);
+  const latestTick = trailing.at(-1);
+  const latestQuote =
+    latestHistoryPoint &&
+    (!latestTick || latestHistoryPoint.timestamp > latestTick.timestamp)
+      ? latestHistoryPoint
+      : latestTick;
 
   return {
-    currentPrice,
+    currentPrice: latestQuote?.price ?? 0,
     chartIndexPrice,
     priceHistory,
     historyStatus,
