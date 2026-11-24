@@ -6,6 +6,7 @@ import {
 } from "../articles/context";
 import type { AnnouncementSummary } from "../types";
 import {
+  compareAnnouncementsByUpdateTime,
   isSystemMaintenance as isMaintenance,
   mergeBellAnnouncements,
 } from "../utils/bellAnnouncements";
@@ -13,7 +14,7 @@ import {
 const MAX_TIMEOUT = 2_147_483_647;
 
 /**
- * Combines ordinary and maintenance cards, deduplicates by ID and sorts newest first.
+ * Combines ordinary and maintenance cards, deduplicates by ID and sorts by descending update time.
  * @param announcements - Ordinary card summaries.
  * @param maintenance - Maintenance summaries, exempt from card deadline expiry.
  * @param now - Current timestamp in milliseconds.
@@ -34,12 +35,7 @@ export function mergeAnnouncementCards(
       seen.add(id);
       return true;
     })
-    .sort(
-      (a, b) =>
-        (b.published_time ?? b.updated_time ?? 0) -
-          (a.published_time ?? a.updated_time ?? 0) ||
-        Number(b.announcement_id) - Number(a.announcement_id),
-    );
+    .sort(compareAnnouncementsByUpdateTime);
 }
 
 type CardVisibility = {
