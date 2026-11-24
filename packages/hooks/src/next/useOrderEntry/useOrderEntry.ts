@@ -14,10 +14,13 @@ import {
   MarginMode,
 } from "@orderly.network/types";
 import { Decimal, getBBOType, zero } from "@orderly.network/utils";
-import { useAccountInfo, useAppStore } from "../../orderly/appStore";
+import {
+  useAccountInfo,
+  useAppStore,
+  useFundingRateBySymbol,
+} from "../../orderly/appStore";
 import {
   useCollateral,
-  useFundingRatesStore,
   useMaxQty,
   useSymbolLeverageMap,
   useSymbolsInfo,
@@ -237,7 +240,7 @@ const useOrderEntry = (
   const lastChangedField = useRef<keyof FullOrderState | undefined>();
   const lastOrderTypeExt = useRef<OrderType>();
   const lastLevel = useRef<OrderLevel>();
-  const fundingRates = useFundingRatesStore();
+  const sumUnitaryFunding = useFundingRateBySymbol(symbol)?.sum_unitary_funding;
 
   const actions = useMarkPriceActions();
   const symbolConfig = useSymbolsInfo();
@@ -826,8 +829,6 @@ const useOrderEntry = (
       return null;
     }
 
-    const sumUnitaryFunding = fundingRates[symbol]?.sum_unitary_funding ?? 0;
-
     const estLiqPrice = calcEstLiqPrice(formattedOrder, askAndBid.current[0], {
       markPrice,
       totalCollateral,
@@ -849,7 +850,7 @@ const useOrderEntry = (
     symbol,
     maxQty,
     symbolInfo,
-    fundingRates,
+    sumUnitaryFunding,
     symbolLeverage,
   ]);
 
