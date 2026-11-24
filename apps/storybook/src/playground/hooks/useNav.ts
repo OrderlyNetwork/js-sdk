@@ -1,6 +1,10 @@
 import { useCallback } from "react";
 import { parsePath, useNavigate } from "react-router";
-import { generatePath, getLocalePathFromPathname } from "@orderly.network/i18n";
+import {
+  generatePath,
+  getLocalePathFromPathname,
+  removeLangPrefix,
+} from "@orderly.network/i18n";
 import { PortfolioLeftSidebarPath } from "@orderly.network/portfolio";
 import { RouteOption } from "@orderly.network/types";
 import { PathEnum } from "../constant";
@@ -11,6 +15,14 @@ import { getPerpSymbol } from "../perpSymbolStorage";
 const routeMap: Record<PropertyKey, PathEnum> = {
   [PortfolioLeftSidebarPath.FeeTier]: PathEnum.FeeTier,
   [PortfolioLeftSidebarPath.ApiKey]: PathEnum.ApiKey,
+};
+
+const isAnnouncementPath = (pathname: string) => {
+  const path = removeLangPrefix(pathname);
+  return (
+    path === PathEnum.Announcement ||
+    path.startsWith(`${PathEnum.Announcement}/`)
+  );
 };
 
 export const useNav = () => {
@@ -47,23 +59,30 @@ export const useNav = () => {
         pathname === "/"
           ? `${PathEnum.Perp}/${encodeURIComponent(getPerpSymbol())}`
           : pathname;
-      const locale =
-        typeof window !== "undefined"
-          ? (getLocalePathFromPathname(window.location.pathname) ?? undefined)
-          : undefined;
-      const href =
-        queryIndex < 0
-          ? generatePath({ path: targetPath, locale })
-          : generatePath({
-              path: targetPath,
-              locale,
-              search: pathnameAndSearch.slice(queryIndex),
-            });
+      const currentLocation =
+        typeof window !== "undefined" ? window.location : undefined;
+      const locale = currentLocation
+        ? (getLocalePathFromPathname(currentLocation.pathname) ?? undefined)
+        : undefined;
+      let search =
+        queryIndex < 0 ? undefined : pathnameAndSearch.slice(queryIndex);
+      if (
+        search === undefined &&
+        currentLocation &&
+        isAnnouncementPath(currentLocation.pathname) &&
+        !isAnnouncementPath(targetPath)
+      ) {
+        const params = new URLSearchParams(currentLocation.search);
+        for (const key of ["is_official", "category", "source", "page"]) {
+          params.delete(key);
+        }
+        // A lone "?" prevents generatePath from inheriting the current query.
+        search = `?${params}`;
+      }
+      const href = generatePath({ path: targetPath, locale, search });
       const hash = hashParts.length
         ? `#${hashParts.join("#")}`
-        : typeof window !== "undefined"
-          ? window.location.hash
-          : "";
+        : (currentLocation?.hash ?? "");
       navigate(`${href}${hash}`, { replace: option.replace });
     },
     [navigate],

@@ -17,7 +17,10 @@ import { useTranslation } from "@orderly.network/i18n";
 import { useAppContext } from "@orderly.network/react-app";
 import type { API } from "@orderly.network/types";
 import { shouldShowListingDelistingAnnouncement } from "../utils";
-import { type AnnouncementArticlesValue } from "./context";
+import {
+  dismissDisplayedCards,
+  type AnnouncementArticlesValue,
+} from "./context";
 import { localizeAnnouncement, localizeArticle, toSummary } from "./model";
 import {
   AnnouncementStore,
@@ -26,6 +29,7 @@ import {
   announcementLocale,
   emptyListState,
   listQueryKey,
+  type DismissedCardVersions,
 } from "./store";
 import type {
   AnnouncementActiveResponse,
@@ -38,6 +42,7 @@ import type {
 import { useAnnouncementSubscription } from "./useAnnouncementSubscription";
 
 const identity = <T>(data: T) => data;
+const emptyDismissedCards: DismissedCardVersions = {};
 const legacyCategories: Record<string, AnnouncementListRow["category"]> = {
   LISTING: "LISTINGS",
   DELISTING: "DELISTINGS",
@@ -75,6 +80,11 @@ export function useLiveAnnouncements(
     `orderly_announcement_unread:${JSON.stringify(brokerId ?? null)}`,
     false,
   );
+  const [dismissedCards, setDismissedCards] =
+    useLocalStorage<DismissedCardVersions>(
+      `orderly_announcement_dismissed_cards:${JSON.stringify([apiBaseUrl, brokerId ?? null])}`,
+      emptyDismissedCards,
+    );
   const { trigger: fetchList } = useLazyQuery<AnnouncementListResponse>(
     enabled ? `${apiBaseUrl}/v2/public/announcement` : null,
     { formatter: identity },
@@ -148,6 +158,22 @@ export function useLiveAnnouncements(
       marketList,
     );
   });
+  const hasMarketData = useMemoizedFn(() => marketList.length > 0);
+  const onDismiss = useCallback(
+    (versions: DismissedCardVersions) => {
+      setDismissedCards((current) => {
+        const merged = { ...current };
+        for (const [id, version] of Object.entries(versions)) {
+          const saved = merged[id];
+          merged[id] = Number.isFinite(saved)
+            ? Math.max(saved, version)
+            : version;
+        }
+        return merged;
+      });
+    },
+    [setDismissedCards],
+  );
   const onNotify = useCallback(() => setUnread(true), [setUnread]);
   const store = useMemo(
     () =>
@@ -160,6 +186,8 @@ export function useLiveAnnouncements(
         detail,
         detailBySlug,
         visible,
+        hasMarketData,
+        onDismiss,
         onNotify,
       }),
     [scope],
@@ -169,6 +197,11 @@ export function useLiveAnnouncements(
     store.getSnapshot,
     store.getSnapshot,
   );
+
+  useEffect(() => {
+    if (enabled)
+      store.restoreDismissedCards(dismissedCards ?? emptyDismissedCards);
+  }, [enabled, store, dismissedCards]);
 
   useAnnouncementSubscription({
     enabled,
@@ -201,6 +234,9 @@ export function useLiveAnnouncements(
   useEffect(() => {
     if (enabled) store.setLocale(locale);
   }, [enabled, store, locale]);
+  useEffect(() => {
+    if (enabled && marketList.length) store.recheckInitialCards();
+  }, [enabled, marketList, store]);
   useEffect(() => {
     if (previousAdapter.current !== adapter) {
       previousAdapter.current = adapter;
@@ -279,9 +315,19 @@ export function useLiveAnnouncements(
       excludeOfficial,
     ],
   );
-  const openMessageCenter = useCallback(() => {
-    setUnread(false);
-    store.closeTips();
+  const closeTips = useMemo(
+    () =>
+      Object.assign(() => store.closeTips(), {
+        [dismissDisplayedCards]: store.closeTips,
+      }),
+    [store],
+  );
+  const openMessageCenter = useMemo(() => {
+    const open = (cards?: Parameters<typeof store.closeTips>[0]) => {
+      setUnread(false);
+      store.closeTips(cards);
+    };
+    return Object.assign(() => open(), { [dismissDisplayedCards]: open });
   }, [store, setUnread]);
   return {
     articles,
@@ -303,7 +349,7 @@ export function useLiveAnnouncements(
       hasUnread: !!unread,
       showAnnouncement: snapshot.cardOpen,
       reminderVersion: snapshot.reminderVersion,
-      closeTips: store.closeTips,
+      closeTips,
       openMessageCenter,
       status: snapshot.status,
       retry: store.retryBell,

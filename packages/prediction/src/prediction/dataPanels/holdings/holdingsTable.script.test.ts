@@ -205,7 +205,14 @@ test("expiry clears stale marks until the official result is published", () => {
   assert.equal(live[0].uPnL, 2);
   assert.equal(live[1].lastPrice, 0.4);
   assert.equal(live[1].uPnL, 0.5);
-  const expired = buildHoldingsPositionRows(valuationState(round), all);
+  const expired = buildHoldingsPositionRows(
+    valuationState(round),
+    all,
+    undefined,
+    {
+      A: 0.9,
+    },
+  );
   for (const row of expired) {
     assert.equal(row.lastPrice, undefined);
     assert.equal(row.uPnL, undefined);
@@ -217,6 +224,8 @@ for (const outcome of ["UP", "DOWN"] as const) {
     const rows = buildHoldingsPositionRows(
       valuationState(publishedRound(outcome)),
       all,
+      undefined,
+      { A: 0.9 },
     );
     assert.equal(rows[0].lastPrice, outcome === "UP" ? 1 : 0);
     assert.equal(rows[1].lastPrice, outcome === "UP" ? 0 : 1);

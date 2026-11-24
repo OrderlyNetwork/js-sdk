@@ -1,14 +1,18 @@
 import { API } from "@orderly.network/types";
+import { isBinarySymbol } from "@orderly.network/utils";
 import { useApiStatusStore } from "../../next/apiStatus/apiStatus.store";
 import { CalculatorCtx, CalculatorScope } from "../../types";
-import { useAppStore } from "../appStore";
 import { usePositionStore } from "../usePositionStream/usePosition.store";
 import { BaseCalculator } from "./baseCalculator";
 import { CalculatorContext } from "./calculatorContext";
 import { formatPositions } from "./formatPositions";
+import { MarketCalculatorName } from "./markPrice";
 
 const NAME_PREFIX = "positionCalculator";
 const AllPositions = "all";
+
+const isValidBinaryMarkPrice = (price: number | undefined): price is number =>
+  price != null && Number.isFinite(price) && price >= 0 && price <= 1;
 
 class PositionCalculator extends BaseCalculator<API.PositionInfo> {
   // name = "positionCalculator";
@@ -73,11 +77,6 @@ class PositionCalculator extends BaseCalculator<API.PositionInfo> {
     ctx: CalculatorCtx,
   ) {
     let positions = this.getPosition(markPrice, ctx);
-    const fundingRates = useAppStore.getState().fundingRates;
-
-    // positions = this.checkIsClosed(positions, ctx);
-
-    // console.log("-------PositionCalculator calcByMarkPrice", positions);
 
     if (!positions || !Array.isArray(positions.rows) || !positions.rows.length)
       return positions;
@@ -85,13 +84,11 @@ class PositionCalculator extends BaseCalculator<API.PositionInfo> {
     positions = {
       ...positions,
       rows: positions.rows.map((item: API.PositionTPSLExt) => {
-        // console.log(fundingRates?.[item.symbol]);
-
-        return {
-          ...item,
-
-          mark_price: markPrice[item.symbol] ?? item.mark_price,
-        };
+        const price = markPrice[item.symbol];
+        if (isBinarySymbol(item.symbol) && !isValidBinaryMarkPrice(price)) {
+          return item;
+        }
+        return { ...item, mark_price: price ?? item.mark_price };
       }),
     };
 
@@ -127,8 +124,24 @@ class PositionCalculator extends BaseCalculator<API.PositionInfo> {
   private calcByPosition(positions: API.PositionInfo, ctx: CalculatorCtx) {
     if (positions.rows.length === 0) return positions as API.PositionsTPSLExt;
 
-    // need to clear the position if the position has been closed
-    return this.format(positions, ctx);
+    const markPrices = ctx.get<Record<string, number> | undefined>(
+      (output) => output[MarketCalculatorName],
+    );
+    if (!markPrices) return this.format(positions, ctx);
+
+    // A fresh position snapshot can still carry an older Binary mark.
+    return this.format(
+      {
+        ...positions,
+        rows: positions.rows.map((row) => {
+          const price = markPrices[row.symbol];
+          return isBinarySymbol(row.symbol) && isValidBinaryMarkPrice(price)
+            ? { ...row, mark_price: price }
+            : row;
+        }),
+      },
+      ctx,
+    );
   }
 
   private format(

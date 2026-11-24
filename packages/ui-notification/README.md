@@ -49,7 +49,8 @@ for the host routing requirements.
   `Scaffold.routerAdapter`.
 - Scaffold and the announcement page supply announcement providers automatically.
   Custom entry points can share an `AnnouncementProvider`.
-- Ordinary announcements load silently. Maintenance reminders remain available
+- Eligible active announcements open the carousel on initial load. Dismissed
+  versions stay closed after reload. Maintenance reminders remain available
   independently of official announcement visibility.
 
 ## Documentation

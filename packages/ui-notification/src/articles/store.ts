@@ -1,3 +1,4 @@
+import type { AnnouncementSummary } from "../types";
 import { sortAnnouncements, type ReadStatus } from "./model";
 import {
   AnnouncementResource,
@@ -17,6 +18,11 @@ import type {
 
 export type DetailEntry = { status: ReadStatus; article?: AnnouncementArticle };
 type SlugDetailEntry = { status: ReadStatus; id?: string };
+export type DismissedCardVersions = Record<string, number>;
+type CardReminderFields = Pick<
+  AnnouncementSummary,
+  "announcement_id" | "notification_card_end_time" | "updated_time"
+>;
 const slugDetailKey = (slug: string, isOfficial: boolean) =>
   JSON.stringify([slug, isOfficial]);
 const foregroundRefreshInterval = 60_000;
@@ -134,6 +140,9 @@ export class AnnouncementStore {
   private removalEpoch = 0;
   private removalEpochs = new Map<string, number>();
   private knownVersions = new Map<string, number>();
+  private dismissedCardVersions = new Map<string, number>();
+  private initialCardVersions?: Map<string, number> | null;
+  private lastReadyCards: AnnouncementArticle[] = [];
   private cardReminders = new Map<
     string,
     { version: number; deadline: number }
@@ -167,6 +176,8 @@ export class AnnouncementStore {
         isOfficial: boolean,
       ) => Promise<AnnouncementArticle>;
       visible: (row: AnnouncementListRow) => boolean;
+      hasMarketData: () => boolean;
+      onDismiss: (versions: DismissedCardVersions) => void;
       onNotify: () => void;
     },
   ) {
@@ -194,7 +205,10 @@ export class AnnouncementStore {
   private get emptyScope() {
     return !this.options.brokerId && this.options.excludeOfficial;
   }
-  private retained = (row: AnnouncementListRow) => {
+  private retained = (row: {
+    announcement_id: string | number;
+    updated_time: number;
+  }) => {
     const removedAt = this.removed.get(String(row.announcement_id));
     return removedAt === undefined || row.updated_time > removedAt;
   };
@@ -245,6 +259,41 @@ export class AnnouncementStore {
       this.retained,
     );
   }
+  private canRemind(
+    card: CardReminderFields,
+    now: number,
+  ): card is CardReminderFields & { updated_time: number } {
+    const id = String(card.announcement_id);
+    const deadline = card.notification_card_end_time;
+    return (
+      deadline != null &&
+      Number.isFinite(deadline) &&
+      deadline > now &&
+      card.updated_time != null &&
+      card.updated_time > (this.dismissedCardVersions.get(id) ?? -Infinity)
+    );
+  }
+  private shouldRemindOnInitialLoad(cards: AnnouncementArticle[], now: number) {
+    if (this.initialCardVersions === null) return false;
+    // Keep the initial versions while markets load; later recovery reads can add cards.
+    this.initialCardVersions ??= new Map(
+      cards
+        .filter((card) => this.canRemind(card, now))
+        .map((card) => [String(card.announcement_id), card.updated_time]),
+    );
+    let remind = false;
+    for (const card of cards) {
+      const id = String(card.announcement_id);
+      if (this.initialCardVersions.get(id) !== card.updated_time) continue;
+      const eligible = this.canRemind(card, now);
+      const visible = eligible && this.options.visible(card);
+      if (!eligible || visible) this.initialCardVersions.delete(id);
+      remind ||= visible;
+    }
+    if (this.initialCardVersions.size === 0 || this.options.hasMarketData())
+      this.initialCardVersions = null;
+    return remind;
+  }
   private publish = () => {
     const details = { ...this.snapshot.details };
     const slugDetails = { ...this.snapshot.slugDetails };
@@ -269,14 +318,22 @@ export class AnnouncementStore {
     }
     let remind = false;
     if (this.cards.state.status === "ready") {
+      const now = Date.now();
+      this.lastReadyCards = this.cards.state.rows;
+      remind = this.shouldRemindOnInitialLoad(this.lastReadyCards, now);
       for (const [id, { version, deadline }] of this.cardReminders) {
-        const card = this.cards.state.rows.find(
+        const card = this.lastReadyCards.find(
           (row) =>
             String(row.announcement_id) === id && row.updated_time >= version,
         );
-        if (card && deadline > Date.now() && this.options.visible(card))
+        if (
+          card &&
+          deadline > now &&
+          this.canRemind(card, now) &&
+          this.options.visible(card)
+        )
           remind = true;
-        if (card || deadline <= Date.now()) this.cardReminders.delete(id);
+        if (card || deadline <= now) this.cardReminders.delete(id);
       }
     }
     this.snapshot = {
@@ -306,8 +363,35 @@ export class AnnouncementStore {
       this.listeners.delete(listener);
     };
   };
-  closeTips = () => {
+  recheckInitialCards = () => {
+    if (this.active && this.initialCardVersions) this.publish();
+  };
+  restoreDismissedCards = (versions: DismissedCardVersions) => {
+    for (const [id, version] of Object.entries(versions)) {
+      if (
+        Number.isFinite(version) &&
+        version > (this.dismissedCardVersions.get(id) ?? -Infinity)
+      )
+        this.dismissedCardVersions.set(id, version);
+    }
+  };
+  closeTips = (displayedCards?: readonly CardReminderFields[]) => {
     this.cardReminders.clear();
+    const cards =
+      displayedCards ??
+      (this.snapshot.cardOpen
+        ? this.lastReadyCards.filter(this.options.visible)
+        : []);
+    const now = Date.now();
+    const versions: DismissedCardVersions = {};
+    for (const card of cards) {
+      if (this.canRemind(card, now) && this.retained(card))
+        versions[String(card.announcement_id)] = card.updated_time;
+    }
+    if (Object.keys(versions).length) {
+      this.restoreDismissedCards(versions);
+      this.options.onDismiss(versions);
+    }
     this.update({ cardOpen: false });
   };
 

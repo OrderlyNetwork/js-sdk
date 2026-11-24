@@ -164,6 +164,58 @@ describe("Prediction equity and ordinary Perp funding PnL", () => {
     }
   });
 
+  test("keeps the latest Binary mark when a position snapshot carries an older mark", () => {
+    useAppStore.getState().actions.setBinarySymbolsInfo(binaryConfig);
+    const row = binaryPosition({
+      position_qty: 12,
+      average_open_price: 0.32,
+      cost_position: 3.84,
+      mark_price: 0.77,
+    });
+    const chain = createChain([row]);
+    expect(chain.initial.result.rows[0].unrealized_pnl).toBeCloseTo(5.4);
+
+    const tick = chain.calculate(CalculatorScope.MARK_PRICE, {
+      [binarySymbol]: 0.52,
+    });
+    expect(tick.result.rows[0].unrealized_pnl).toBeCloseTo(2.4);
+
+    const refresh = chain.calculate(CalculatorScope.POSITION, { rows: [row] });
+    expect(refresh.result.rows[0].mark_price).toBe(0.52);
+    expect(refresh.result.rows[0].unrealized_pnl).toBeCloseTo(2.4);
+
+    const resized = chain.calculate(CalculatorScope.POSITION, {
+      rows: [{ ...row, position_qty: 6, cost_position: 1.92 }],
+    });
+    expect(resized.result.rows[0].position_qty).toBe(6);
+    expect(resized.result.rows[0].unrealized_pnl).toBeCloseTo(1.2);
+
+    chain.calculate(CalculatorScope.MARK_PRICE, { [binarySymbol]: 0 });
+    const zeroMark = chain.calculate(CalculatorScope.POSITION, { rows: [row] });
+    expect(zeroMark.result.rows[0].mark_price).toBe(0);
+    expect(zeroMark.result.rows[0].unrealized_pnl).toBeCloseTo(-3.84);
+
+    const closed = chain.calculate(CalculatorScope.POSITION, { rows: [] });
+    expect(closed.result.rows).toEqual([]);
+  });
+
+  test.each([NaN, Infinity, -0.01, 1.01])(
+    "falls back to the position snapshot for invalid Binary mark %s",
+    (mark) => {
+      const row = binaryPosition({ mark_price: 0.77 });
+      const chain = createChain([row]);
+      const tick = chain.calculate(CalculatorScope.MARK_PRICE, {
+        [binarySymbol]: mark,
+      });
+      expect(tick.result.rows[0].mark_price).toBe(0.77);
+
+      const refresh = chain.calculate(CalculatorScope.POSITION, {
+        rows: [{ ...row, mark_price: 0.6 }],
+      });
+      expect(refresh.result.rows[0].mark_price).toBe(0.6);
+    },
+  );
+
   test("preserves mixed Perp funding and CROSS risk limits before and after Binary config loads", () => {
     const rows = [
       {

@@ -29,9 +29,9 @@ export type ChartGeometryInputs = {
   isPastRound: boolean;
   isFutureRound: boolean;
   intervalSeconds: number;
-  /** Live heartbeat; used as the window edge for live rounds. */
+  /** Latest heartbeat timestamp for the rolling chart window. */
   now: number;
-  /** Candles/points pre-filtered to the selected round's expiry. */
+  /** Candles and time-ordered points pre-filtered to the selected round's expiry. */
   candles: PredictionCandle[];
   points: PredictionChartPoint[];
   openingPrice: number | undefined;
@@ -79,11 +79,17 @@ export const computeChartGeometry = ({
   // when a new candle opens.
   const candleAnchor =
     candles.at(-1)?.timestamp ?? (isPastRound ? roundEnd : now);
+  // A live quote can arrive between heartbeat ticks. Advance the line's
+  // window to its timestamp so the line and current price update together.
+  const liveWindowEnd = Math.min(
+    selectedRow?.expire_at ?? Infinity,
+    Math.max(now, points.at(-1)?.timestamp ?? now),
+  );
   const windowEnd = isCandleMode
     ? candleAnchor + CANDLE_INTERVAL_MS
     : isPastRound
       ? roundEnd
-      : now;
+      : liveWindowEnd;
   const windowStart =
     windowEnd -
     (isCandleMode ? CANDLE_WINDOW_MS : isPastRound ? windowDuration : 60_000);
