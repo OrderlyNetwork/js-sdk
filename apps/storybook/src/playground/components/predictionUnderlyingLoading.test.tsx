@@ -185,3 +185,45 @@ it("keeps empty history candles empty despite live ticks and restores them after
   expect(state.candles).toHaveLength(2);
   expect(state.candles.at(-1)?.close).toBe(83520);
 });
+
+it.each([
+  { offset: -1000, expected: 101 },
+  { offset: 0, expected: 100 },
+  { offset: 1000, expected: 100 },
+])(
+  "uses the latest quote when the WS timestamp is offset from REST by $offset ms",
+  async ({ offset, expected }) => {
+    mocks.fetcher.mockResolvedValueOnce([{ timestamp: now, index_price: 101 }]);
+    await render();
+    const handlers = mocks.ws.subscribe.mock.calls.at(-1)![1];
+    await act(async () => {
+      handlers.onMessage({
+        ts: now + offset,
+        data: { symbol: "SPOT_BTC_USDC", price: 100 },
+      });
+    });
+    expect(state.currentPrice).toBe(expected);
+    expect(state.chartIndexPrice).toBe(expected);
+  },
+);
+
+it("keeps the chart price on the last pre-expiry tick when the expiry tick arrives", async () => {
+  const expireAtMs = now + 100;
+  await render({ expireAtMs });
+  const handlers = mocks.ws.subscribe.mock.calls.at(-1)![1];
+  await act(async () => {
+    handlers.onMessage({
+      ts: expireAtMs - 20,
+      data: { symbol: "SPOT_BTC_USDC", price: 73_354.2 },
+    });
+    handlers.onMessage({
+      ts: expireAtMs,
+      data: { symbol: "SPOT_BTC_USDC", price: 73_354.5 },
+    });
+  });
+  expect(state.priceHistory).toEqual([
+    { timestamp: expireAtMs - 20, price: 73_354.2 },
+  ]);
+  expect(state.chartIndexPrice).toBe(73_354.2);
+  expect(state.currentPrice).toBe(73_354.5);
+});
